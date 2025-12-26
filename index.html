@@ -1,0 +1,573 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>バス報告文ジェネレーター（在庫・売上・積込）</title>
+  <style>
+    :root { --b:#ddd; --bg:#fff; --muted:#666; --ok:#0a7; --ng:#c22; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif;
+           margin: 14px; line-height: 1.35; background: #fafafa; color:#111; }
+    h1 { font-size: 18px; margin: 0 0 10px; }
+    h2 { font-size: 15px; margin: 0 0 8px; }
+    .card { background: var(--bg); border: 1px solid var(--b); border-radius: 12px; padding: 12px; margin: 12px 0; }
+    label { display: block; font-size: 12px; margin-top: 10px; color:#222; }
+    input, select, textarea, button {
+      width: 100%; font-size: 16px; padding: 10px;
+      border-radius: 10px; border: 1px solid #ccc; box-sizing: border-box; background:#fff;
+    }
+    textarea { min-height: 110px; }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+    .btnrow { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+    .btnrow3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; margin-top: 10px; }
+    .small { font-size: 12px; color: var(--muted); }
+    .status { font-size: 12px; margin-top: 8px; }
+    .ok { color: var(--ok); }
+    .ng { color: var(--ng); }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, "Cascadia Mono", "Segoe UI Mono", monospace; }
+    table { width:100%; border-collapse: collapse; font-size: 13px; }
+    th, td { border-bottom: 1px solid #eee; padding: 6px 4px; text-align:left; }
+    th { color:#333; font-weight:600; }
+    .warn { color: var(--ng); font-size: 12px; margin-top: 6px; }
+  </style>
+</head>
+<body>
+  <h1>バス報告文ジェネレーター（在庫・売上・積込）</h1>
+
+  <div class="card">
+    <h2>① 基本情報</h2>
+    <div class="grid3">
+      <div>
+        <label>日付（JST当日が初期値）</label>
+        <input id="date" type="date" />
+      </div>
+      <div>
+        <label>バス（A/B）</label>
+        <select id="bus">
+          <option value="A">バスA</option>
+          <option value="B" selected>バスB</option>
+        </select>
+      </div>
+      <div>
+        <label>天気（選択）</label>
+        <select id="weather">
+          <option value="">（未入力）</option>
+          <option value="晴れ">晴れ</option>
+          <option value="くもり">くもり</option>
+          <option value="雨">雨</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="grid2">
+      <div>
+        <label>担当（在庫文）</label>
+        <input id="stockStaff" type="text" placeholder="担当者名を入力" />
+      </div>
+      <div>
+        <label>担当（売上文：B1/B2など）</label>
+        <input id="salesStaff" type="text" placeholder="担当者名を入力" />
+      </div>
+    </div>
+    <p class="small">※曜日は自動で (月)…(日) が付きます。</p>
+  </div>
+
+  <div class="card">
+    <h2>② 前日在庫を貼り付け（LINE文をそのまま）</h2>
+    <label>貼り付け（例：12/25(木)チケット在庫…）</label>
+    <textarea id="prevPaste" class="mono" placeholder="ここに前日の在庫メッセージを丸ごとペースト"></textarea>
+
+    <div class="btnrow">
+      <button id="parseBtn">パース（読み取り）</button>
+      <button id="clearPrevBtn">貼り付けクリア</button>
+    </div>
+
+    <div id="parseStatus" class="status small"></div>
+
+    <div style="margin-top:10px;">
+      <table>
+        <thead>
+          <tr><th>券種</th><th>前日在庫</th><th>今日売上</th><th>今日在庫</th></tr>
+        </thead>
+        <tbody id="invTable"></tbody>
+      </table>
+      <div id="invWarn" class="warn"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>③ 今日の売上枚数（①〜⑩）</h2>
+    <div class="grid2" id="soldInputs"></div>
+    <p class="small">※未入力は0扱い。前日在庫より大きい場合は警告し、今日在庫は0に丸めます。</p>
+  </div>
+
+  <div class="card">
+    <h2>④ 売上・決済・チャネル別枚数</h2>
+    <div class="grid3">
+      <div>
+        <label>売上（税込・円）</label>
+        <input id="salesIn" type="number" min="0" value="0" />
+      </div>
+      <div>
+        <label>税率（%）</label>
+        <input id="taxRate" type="number" min="0" step="0.1" value="10" />
+      </div>
+      <div>
+        <label>売上（税別・円）※自動計算</label>
+        <input id="salesEx" type="number" min="0" value="0" readonly />
+      </div>
+    </div>
+
+    <div class="grid3">
+      <div><label>【現金合計】</label><input id="cash" type="number" min="0" value="0" /></div>
+      <div><label>【クレジット合計】</label><input id="credit" type="number" min="0" value="0" /></div>
+      <div><label>【交通系合計】</label><input id="transit" type="number" min="0" value="0" /></div>
+    </div>
+
+    <hr style="border:none;border-top:1px solid #eee;margin:12px 0;">
+
+    <h2 style="font-size:14px;margin:0 0 8px;">チャネル別（0は出力で省略）</h2>
+    <div class="grid3">
+      <div>
+        <label>klook（各券種の人数/枚数）</label>
+        <div id="klookBox"></div>
+      </div>
+      <div>
+        <label>ナツメグ（各券種の人数/枚数）</label>
+        <div id="nutsmegBox"></div>
+      </div>
+      <div>
+        <label>関西パス（各券種の人数/枚数）</label>
+        <div id="kansaiBox"></div>
+      </div>
+    </div>
+
+    <hr style="border:none;border-top:1px solid #eee;margin:12px 0;">
+
+    <div class="grid3">
+      <div><label>傘（本）</label><input id="umb" type="number" min="0" value="0" /></div>
+      <div><label>水（本）</label><input id="water" type="number" min="0" value="0" /></div>
+      <div><label>カイロ（枚）</label><input id="kairo" type="number" min="0" value="0" /></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>⑤ 積込依頼（必要な場合のみ出力）</h2>
+    <div class="grid2">
+      <div>
+        <label>@メンション（複数OK。改行/スペース区切り）</label>
+        <textarea id="mentions" class="mono">
+@Tominaga
+@chaw🦋⟭⟬⁷💜
+</textarea>
+
+      </div>
+      <div>
+        <label>追加依頼（任意：結束バンド等。行ごと）</label>
+        <textarea id="extraLoad" class="mono" placeholder="結束バンド(クリスマスの飾付け用)"></textarea>
+      </div>
+    </div>
+    <p class="small">※今日在庫が閾値以下になった券種だけ自動で積込依頼に出します。</p>
+  </div>
+
+  <div class="card">
+    <h2>⑥ 出力（LINEに貼る）</h2>
+    <div class="btnrow3">
+      <button id="genInv">在庫文を生成</button>
+      <button id="genSales">売上文を生成</button>
+      <button id="genAll">全部生成（在庫＋売上＋必要なら積込）</button>
+    </div>
+    <div class="btnrow">
+      <button id="genLoad">積込依頼だけ生成</button>
+      <button id="copy">コピー</button>
+    </div>
+    <div id="copyStatus" class="status ok" style="display:none;">コピーしました</div>
+    <label>出力</label>
+    <textarea id="out" class="mono" readonly></textarea>
+  </div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+
+  const TICKETS = [
+    { key:"t1", no:"①", labelInv:"OCP１DAY",        labelOutStock:"①OCP１DAY→",        channelName:"OCP1day（大人）", loadName:"OCP1day（大人）",  threshold:20, request:20 },
+    { key:"t2", no:"②", labelInv:"OCP２DAY",        labelOutStock:"②OCP２DAY→",        channelName:"OCP2day（大人）", loadName:"OCP2day（大人）",  threshold:20, request:10 },
+    { key:"t3", no:"③", labelInv:"バスのみ1DAY",    labelOutStock:"③バスのみ1DAY→",    channelName:"バスのみ1DAY（大人）", loadName:"バスのみ1DAY(大人)", threshold:50, request:50 },
+    { key:"t4", no:"④", labelInv:"バスのみ2DAY",    labelOutStock:"④バスのみ2DAY →",   channelName:"バスのみ2DAY（大人）", loadName:"バスのみ2DAY(大人)", threshold:20, request:10 },
+    { key:"t5", no:"⑤", labelInv:"クルーズのみ",    labelOutStock:"⑤クルーズのみ→",    channelName:"クルーズのみ（大人）", loadName:"クルーズのみ(大人)", threshold:10, request:10 },
+    { key:"t6", no:"⑥", labelInv:"OCP1day（子供）", labelOutStock:"⑥OCP1day（子供）→", channelName:"OCP1day（子供）", loadName:"OCP1day（子供）", threshold:10, request:10 },
+    { key:"t7", no:"⑦", labelInv:"OCP2day（子供)",  labelOutStock:"⑦OCP2day（子供) →", channelName:"OCP2day（子供）", loadName:"OCP2day（子供）", threshold:10, request:10 },
+    { key:"t8", no:"⑧", labelInv:"バスのみ 1DAY （子供)", labelOutStock:"⑧バスのみ 1DAY （子供)→", channelName:"バスのみ1DAY（子供）", loadName:"バスのみ1DAY（子供）", threshold:20, request:10 },
+    { key:"t9", no:"⑨", labelInv:"バスのみ2DAY（子供）", labelOutStock:"⑨バスのみ2DAY（子供）→", channelName:"バスのみ2DAY（子供）", loadName:"バスのみ2DAY（子供）", threshold:10, request:10 },
+    { key:"t10", no:"⑩", labelInv:"クルーズのみ（子供）", labelOutStock:"⑩クルーズのみ（子供）→", channelName:"クルーズのみ（子供）", loadName:"クルーズのみ（子供）", threshold:10, request:10 },
+  ];
+
+  // internal state
+  let prevInv = Object.fromEntries(TICKETS.map(t => [t.key, 0]));
+  let todaySold = Object.fromEntries(TICKETS.map(t => [t.key, 0]));
+  let detectedPrevStaff = ""; // pasteから検出した担当（入力欄へは反映しない）
+  let detectedPrevBus = "";   // pasteから検出したバス（入力欄へは反映しない）
+
+  function jpWeekday(dateObj) {
+    return ["日","月","火","水","木","金","土"][dateObj.getDay()];
+  }
+  function pad2(n){ return String(n).padStart(2,"0"); }
+
+  // Get "today in JST" reliably even if browser TZ differs
+  function getTodayJSTParts() {
+    const dtf = new Intl.DateTimeFormat("ja-JP", { timeZone:"Asia/Tokyo", year:"numeric", month:"2-digit", day:"2-digit" });
+    const parts = dtf.formatToParts(new Date());
+    const y = Number(parts.find(p=>p.type==="year").value);
+    const m = Number(parts.find(p=>p.type==="month").value);
+    const d = Number(parts.find(p=>p.type==="day").value);
+    return { y, m, d };
+  }
+  function dateFromInput() {
+    const s = $("date").value;
+    if (!s) {
+      const {y,m,d} = getTodayJSTParts();
+      return new Date(`${y}-${pad2(m)}-${pad2(d)}T00:00:00`);
+    }
+    return new Date(s + "T00:00:00");
+  }
+
+  function formatForStock(d) {
+    const mm = pad2(d.getMonth()+1);
+    const dd = pad2(d.getDate());
+    return `${mm}/${dd}(${jpWeekday(d)})`;
+  }
+  function formatForSales(d) {
+    const y = d.getFullYear();
+    const m = d.getMonth()+1;
+    const day = d.getDate();
+    return `${y}年${m}月${day}日(${jpWeekday(d)})`;
+  }
+
+  function toInt(v) {
+    const n = Number(String(v ?? "").trim());
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  }
+
+  function calcSalesExFromIn() {
+    const inc = toInt($("salesIn").value);
+    const rate = Number($("taxRate").value || 10) / 100;
+    const ex = Math.round(inc / (1 + rate));
+    $("salesEx").value = ex;
+    return { inc, ex };
+  }
+
+  function buildSoldInputs() {
+    const box = $("soldInputs");
+    box.innerHTML = "";
+    for (const t of TICKETS) {
+      const wrap = document.createElement("div");
+      wrap.innerHTML = `
+        <label>${t.no} ${t.labelInv}（今日売上）</label>
+        <input id="sold_${t.key}" type="number" min="0" value="0" />
+      `;
+      box.appendChild(wrap);
+      wrap.querySelector("input").addEventListener("input", () => {
+        todaySold[t.key] = toInt($(`sold_${t.key}`).value);
+        renderInvTable();
+      });
+    }
+  }
+
+  function buildChannelBox(containerId, prefix) {
+    const c = $(containerId);
+    c.innerHTML = "";
+    const grid = document.createElement("div");
+    grid.className = "grid2";
+    for (const t of TICKETS) {
+      const wrap = document.createElement("div");
+      wrap.innerHTML = `
+        <label style="margin-top:0">${t.channelName}</label>
+        <input id="${prefix}_${t.key}" type="number" min="0" value="0" />
+      `;
+      grid.appendChild(wrap);
+    }
+    c.appendChild(grid);
+  }
+
+  // Robust parse: supports spaces around arrows and fullwidth/halfwidth variations.
+  function parsePrevText(text) {
+    const res = { ok:true, missing:[], inv:{}, staff:"", bus:"" };
+
+    // bus
+    const busM = text.match(/バス\s*([AB])/i);
+    res.bus = busM ? busM[1].toUpperCase() : "";
+
+    // staff
+    const staffM = text.match(/担当\s*[:：]\s*([^\n\r]+)/);
+    res.staff = staffM ? staffM[1].trim() : "";
+
+    // inventory lines
+    const arrow = "(?:→|⇒|➔|->|＞)";
+    for (const t of TICKETS) {
+      const sym = t.no.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const re = new RegExp(sym + "[^\\n\\r]*?" + arrow + "\\s*(\\d+)", "i");
+      const m = text.match(re);
+      if (!m) {
+        res.ok = false;
+        res.missing.push(t.no);
+        res.inv[t.key] = 0;
+      } else {
+        res.inv[t.key] = toInt(m[1]);
+      }
+    }
+    return res;
+  }
+
+  function applyParsed(parsed) {
+    prevInv = Object.fromEntries(TICKETS.map(t => [t.key, parsed.inv[t.key] ?? 0]));
+    detectedPrevStaff = parsed.staff || "";
+    detectedPrevBus = parsed.bus || "";
+  }
+
+  function todayInvFor(t) {
+    const p = prevInv[t.key] ?? 0;
+    const s = todaySold[t.key] ?? 0;
+    const raw = p - s;
+    return raw >= 0 ? raw : 0;
+  }
+
+  function renderInvTable() {
+    const tbody = $("invTable");
+    tbody.innerHTML = "";
+    let warnLines = [];
+    for (const t of TICKETS) {
+      const p = prevInv[t.key] ?? 0;
+      const s = todaySold[t.key] ?? 0;
+      const ti = todayInvFor(t);
+
+      const tr = document.createElement("tr");
+      tr.innerHTML = `<td>${t.no} ${t.labelInv}</td><td>${p}</td><td>${s}</td><td>${ti}</td>`;
+      tbody.appendChild(tr);
+
+      if (s > p) warnLines.push(`${t.no}（売上 ${s} が前日在庫 ${p} を超過）`);
+    }
+    $("invWarn").textContent = warnLines.length ? ("警告: " + warnLines.join(" / ") + "（今日在庫は0に丸めました）") : "";
+  }
+
+  function buildStockMessage(d) {
+    const bus = $("bus").value;
+    const staff = $("stockStaff").value.trim() || "（未入力）";
+    const lines = [];
+    lines.push(`${formatForStock(d)}チケット在庫`);
+    lines.push(`バス${bus}`);
+    lines.push("");
+    for (const t of TICKETS) {
+      const inv = todayInvFor(t);
+      lines.push(`${t.labelOutStock}${inv}`);
+    }
+    lines.push("");
+    lines.push(`担当: ${staff}`);
+    return lines.join("\n");
+  }
+
+  function buildChannelLines(prefix) {
+    const out = [];
+    for (const t of TICKETS) {
+      const v = toInt($(`${prefix}_${t.key}`).value);
+      if (v > 0) out.push(`${t.channelName}${v}名`);
+    }
+    return out;
+  }
+
+  function buildSalesMessage(d) {
+    const bus = $("bus").value;
+    const staff = $("salesStaff").value.trim() || "（未入力）";
+    const weather = $("weather").value || "（未入力）";
+
+    const { inc, ex } = calcSalesExFromIn();
+    const cash = toInt($("cash").value);
+    const credit = toInt($("credit").value);
+    const transit = toInt($("transit").value);
+
+    const klookLines = buildChannelLines("klook");
+    const nutsmegLines = buildChannelLines("nutsmeg");
+    const kansaiLines = buildChannelLines("kansai");
+
+    const umb = toInt($("umb").value);
+    const water = toInt($("water").value);
+    const kairo = toInt($("kairo").value);
+
+    const lines = [];
+    lines.push(`${formatForSales(d)}`);
+    lines.push(`バス${bus}`);
+    lines.push(`担当: ${staff}`);
+    lines.push(`天気:  ${weather}`);
+    lines.push("");
+    lines.push(`売上 ${ex.toLocaleString()}円（税別）`);
+    lines.push(`   ${inc.toLocaleString()}円（税込）`);
+    lines.push("");
+    lines.push(`【現金合計】${cash.toLocaleString()}円`);
+    lines.push(`【クレジット合計】${credit.toLocaleString()}円`);
+    lines.push(`【交通系合計】${transit.toLocaleString()}円`);
+
+    lines.push(`【klook】`);
+    if (klookLines.length) lines.push(...klookLines);
+    lines.push(`【ナツメグ】`);
+    if (nutsmegLines.length) lines.push(...nutsmegLines);
+    lines.push(`【関西パス】`);
+    if (kansaiLines.length) lines.push(...kansaiLines);
+    lines.push("");
+
+    // 物販（0は省略）
+    if (umb > 0) lines.push(`傘 × ${umb}本`);
+    if (water > 0) lines.push(`水x${water}本`);
+    if (kairo > 0) lines.push(`カイロx${kairo}枚`);
+
+    return lines.join("\n");
+  }
+
+  function parseMentions(text) {
+    const raw = (text || "").trim();
+    if (!raw) return [];
+    return raw.split(/[\n\r\s]+/).map(s=>s.trim()).filter(Boolean);
+  }
+
+  function buildLoadRequestMessage() {
+    const bus = $("bus").value;
+
+    const needed = [];
+    for (const t of TICKETS) {
+      const inv = todayInvFor(t);
+      if (inv <= t.threshold) needed.push(`${t.loadName}x${t.request}`);
+    }
+
+    const extras = ($("extraLoad").value || "")
+      .split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+
+    if (!needed.length && !extras.length) return "";
+
+    const mentions = parseMentions($("mentions").value);
+    const lines = [];
+    if (mentions.length) lines.push(...mentions);
+    lines.push("");
+    lines.push("お疲れ様です！");
+    lines.push("下記積込みお願いいたします！");
+    lines.push("");
+    lines.push("【積込依頼】");
+    lines.push(`バス${bus}`);
+    if (needed.length) lines.push(...needed);
+    if (extras.length) lines.push(...extras);
+    return lines.join("\n");
+  }
+
+  function setOutput(text) { $("out").value = text; }
+
+  async function copyOutput() {
+    const text = $("out").value || "";
+    if (!text.trim()) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      $("copyStatus").style.display = "block";
+      setTimeout(()=> $("copyStatus").style.display="none", 1200);
+    } catch {
+      alert("コピーに失敗しました。ブラウザの権限設定をご確認ください。");
+    }
+  }
+
+  // events
+  $("taxRate").addEventListener("input", calcSalesExFromIn);
+  $("salesIn").addEventListener("input", calcSalesExFromIn);
+
+  function showParseStatus(parsed) {
+    const extra = [];
+    if (detectedPrevBus) extra.push(`貼付け検出バス: ${detectedPrevBus}`);
+    if (detectedPrevStaff) extra.push(`貼付け検出担当: ${detectedPrevStaff}`);
+    const extraText = extra.length ? `（${extra.join(" / ")}）` : "";
+
+    if (parsed.ok) {
+      $("parseStatus").innerHTML = `<span class="ok">パース成功</span>${extraText}`;
+    } else {
+      $("parseStatus").innerHTML = `<span class="ng">パース一部失敗</span>：取得できない行 ${parsed.missing.join(" ")}（該当は0扱い）${extraText}`;
+    }
+  }
+
+  $("parseBtn").addEventListener("click", (e) => {
+    e.preventDefault();
+    const text = $("prevPaste").value || "";
+    const parsed = parsePrevText(text);
+    applyParsed(parsed);
+    showParseStatus(parsed);
+    renderInvTable();
+  });
+
+  $("clearPrevBtn").addEventListener("click", (e) => {
+    e.preventDefault();
+    $("prevPaste").value = "";
+    $("parseStatus").textContent = "";
+    detectedPrevStaff = "";
+    detectedPrevBus = "";
+  });
+
+  $("prevPaste").addEventListener("input", () => {
+    const text = $("prevPaste").value || "";
+    if (text.trim().length < 10) return;
+    const parsed = parsePrevText(text);
+    applyParsed(parsed);
+    showParseStatus(parsed);
+    renderInvTable();
+  });
+
+  $("genInv").addEventListener("click", (e) => {
+    e.preventDefault();
+    const d = dateFromInput();
+    setOutput(buildStockMessage(d));
+  });
+
+  $("genSales").addEventListener("click", (e) => {
+    e.preventDefault();
+    const d = dateFromInput();
+    setOutput(buildSalesMessage(d));
+  });
+
+  $("genLoad").addEventListener("click", (e) => {
+    e.preventDefault();
+    const msg = buildLoadRequestMessage();
+    setOutput(msg || "（積込依頼：該当なし）");
+  });
+
+  $("genAll").addEventListener("click", (e) => {
+    e.preventDefault();
+    const d = dateFromInput();
+    const stock = buildStockMessage(d);
+    const sales = buildSalesMessage(d);
+    const load = buildLoadRequestMessage();
+    const all = load ? (stock + "\n\n" + sales + "\n\n" + load) : (stock + "\n\n" + sales);
+    setOutput(all);
+  });
+
+  $("copy").addEventListener("click", async (e) => {
+    e.preventDefault();
+    if (!($("out").value || "").trim()) $("genAll").click();
+    await copyOutput();
+  });
+
+  // init
+  function initDateToJSTToday() {
+    const {y,m,d} = getTodayJSTParts();
+    $("date").value = `${y}-${pad2(m)}-${pad2(d)}`;
+  }
+
+  function initInvTable() { renderInvTable(); }
+
+  function initChannels() {
+    buildChannelBox("klookBox", "klook");
+    buildChannelBox("nutsmegBox", "nutsmeg");
+    buildChannelBox("kansaiBox", "kansai");
+  }
+
+  buildSoldInputs();
+  initChannels();
+  initDateToJSTToday();
+  calcSalesExFromIn();
+  initInvTable();
+})();
+</script>
+</body>
+</html>
